@@ -21,6 +21,10 @@ jobs:
             https://android.googlesource.com/kernel/common kernel
           cd kernel && make --version | head -2 && head -7 Makefile
 
+      - name: Copy Kujang feature sources
+        run: |
+          cp -v features/roccet/net/ipv4/tcp_roccet.c kernel/net/ipv4/
+
       - name: Apply Kujang patches
         run: |
           cd kernel
@@ -33,6 +37,14 @@ jobs:
         run: |
           cd kernel
           make O=../out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 gki_defconfig
+          cd ../out
+          ../kernel/scripts/config --set-val CONFIG_DEFAULT_BBR n
+          ../kernel/scripts/config --enable CONFIG_TCP_CONG_ROCCET
+          ../kernel/scripts/config --enable CONFIG_DEFAULT_ROCCET
+          ../kernel/scripts/config --set-str CONFIG_DEFAULT_TCP_CONG "roccet"
+          make ARCH=arm64 CC=clang LD=ld.lld LLVM=1 olddefconfig
+          cd ../kernel
+          grep -E 'CONFIG_TCP_CONG_ROCCET|CONFIG_DEFAULT_ROCCET|CONFIG_DEFAULT_TCP_CONG' ../out/.config
           make -j"$(nproc --all)" O=../out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 Image.gz modules
 
       - name: Upload artifacts
