@@ -1156,7 +1156,7 @@ static void roccet_cwnd_event(struct sock *sk, enum tcp_ca_event ev)
 	 * see tcp_slow_start_after_idle_check().
 	 */
 	if (!tp->packets_out &&
-	    	    READ_ONCE(sock_net(sk)->ipv4.sysctl_tcp_slow_start_after_idle) && &&
+	    	    READ_ONCE(sock_net(sk)->ipv4.sysctl_tcp_slow_start_after_idle) &&
 	    delta >= inet_csk(sk)->icsk_rto) {
 		tp->snd_ssthresh = tcp_snd_cwnd(tp);
 		tcp_snd_cwnd_set(tp, min_t(u32, TCP_INIT_CWND, tp->snd_cwnd_clamp));
