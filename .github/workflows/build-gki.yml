@@ -24,6 +24,7 @@ jobs:
         run: |
           git clone --depth=1 -b android17-6.18-lts https://android.googlesource.com/kernel/common kernel
           sed -i 's/^SUBLEVEL = .*/SUBLEVEL = 68/' kernel/Makefile
+          mkdir -p kernel/firmware-vx && touch kernel/firmware-vx/regulatory.db kernel/firmware-vx/regulatory.db.p7s
           head -7 kernel/Makefile
 
       - name: Build with exact VORTEX config
