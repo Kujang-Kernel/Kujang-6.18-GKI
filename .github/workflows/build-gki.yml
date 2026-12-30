@@ -32,6 +32,11 @@ jobs:
           cd kernel
           make O=../out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 olddefconfig KCONFIG_CONFIG=$GITHUB_WORKSPACE/configs/vortex.config
           cp "$GITHUB_WORKSPACE/configs/vortex.config" ../out/.config
+          ../kernel/scripts/config --disable CONFIG_MODVERSIONS
+          make O=../out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 olddefconfig
+          rm -rf ../kernel/.git
+          echo "VERMAGIC CHECK:"
+          make O=../out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 kernelrelease
           make -j"$(nproc --all)" O=../out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 Image.gz modules
           grep -E 'CONFIG_LOCALVERSION|CONFIG_MODVERSIONS|CONFIG_DEFAULT_TCP_CONG|CONFIG_KSU=' ../out/.config
 
