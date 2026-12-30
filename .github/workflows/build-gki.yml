@@ -1,4 +1,4 @@
-name: Build Kujang X GKI 6.18
+name: Build Kujang X GKI 6.18 (VORTEX-compatible CRC)
 
 on:
   workflow_dispatch:
@@ -14,38 +14,67 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang lld llvm bc bison flex libssl-dev libelf-dev libdw-dev curl
+          mkdir clang && cd clang
+          curl -LO https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman
+          chmod +x antman && ./antman -S && ./antman --patch=glibc
+          cd ..
+          echo "CLANG_PATH=$GITHUB_WORKSPACE/clang" >> "$GITHUB_ENV"
 
-      - name: Clone GKI android17-6.18-2026-12
+      - name: Clone GKI android17-6.18-lts (force SUBLEVEL=68 to match VORTEX)
         run: |
-          git clone --depth=1 -b android17-6.18-2026-12 \
-            https://android.googlesource.com/kernel/common kernel
-          cd kernel && make --version | head -2 && head -7 Makefile
+          git clone --depth=1 -b android17-6.18-lts https://android.googlesource.com/kernel/common kernel
+          sed -i 's/^SUBLEVEL = .*/SUBLEVEL = 68/' kernel/Makefile
+          head -7 kernel/Makefile
 
-      - name: Copy Kujang feature sources
-        run: |
-          cp -v features/roccet/net/ipv4/tcp_roccet.c kernel/net/ipv4/
-
-      - name: Apply Kujang patches
-        run: |
-          cd kernel
-          for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
-            [ -f "$p" ] || continue
-            git apply -v "$p"
-          done
-
-      - name: Build Image.gz + modules
+      - name: Build with exact VORTEX config
         run: |
           cd kernel
-          make O=../out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 gki_defconfig
-          cd ../out
-          ../kernel/scripts/config --set-val CONFIG_DEFAULT_BBR n
-          ../kernel/scripts/config --enable CONFIG_TCP_CONG_ROCCET
-          ../kernel/scripts/config --enable CONFIG_DEFAULT_ROCCET
-          ../kernel/scripts/config --set-str CONFIG_DEFAULT_TCP_CONG "roccet"
-          make ARCH=arm64 CC=clang LD=ld.lld LLVM=1 olddefconfig
-          cd ../kernel
-          grep -E 'CONFIG_TCP_CONG_ROCCET|CONFIG_DEFAULT_ROCCET|CONFIG_DEFAULT_TCP_CONG' ../out/.config
+          make O=../out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 olddefconfig KCONFIG_CONFIG=$GITHUB_WORKSPACE/configs/vortex.config
+          cp "$GITHUB_WORKSPACE/configs/vortex.config" ../out/.config
           make -j"$(nproc --all)" O=../out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 Image.gz modules
+          grep -E 'CONFIG_LOCALVERSION|CONFIG_MODVERSIONS|CONFIG_DEFAULT_TCP_CONG|CONFIG_KSU=' ../out/.config
+
+      - name: Verify CRC compatibility with VORTEX .ko
+        run: |
+          python3 - <<'PY'
+          import os,re,struct
+          syms={}
+          with open('out/Module.symvers') as f:
+              for line in f:
+                  p=line.strip().split('\t')
+                  if len(p)>=2: syms[p[1]]=p[0].lower()
+          tot=ok=0; miss=[]
+          for root,_,files in os.walk('prebuilt/vortex-ko'):
+              for fn in files:
+                  if not fn.endswith('.ko'): continue
+                  b=open(os.path.join(root,fn),'rb').read()
+                  shoff=struct.unpack_from('<Q',b,0x28)[0]
+                  shent,shnum,shstr=struct.unpack_from('<HHH',b,0x3a)
+                  def sh(i):
+                      o=shoff+i*shent
+                      return (struct.unpack_from('<I',b,o)[0],struct.unpack_from('<I',b,o+4)[0],
+                              struct.unpack_from('<Q',b,o+24)[0],struct.unpack_from('<Q',b,o+32)[0])
+                  hs=[sh(i) for i in range(shnum)]
+                  nm=b[hs[shstr][2]:hs[shstr][2]+hs[shstr][3]]
+                  def cs(o):
+                      e=o
+                      while nm[e]!=0: e+=1
+                      return nm[o:e].decode()
+                  for h in hs:
+                      if cs(h[0])!='__versions' or h[3]==0: continue
+                      for o in range(h[2],h[2]+h[3],264):
+                          if o+264>h[2]+h[3]: break
+                          crc=format(struct.unpack_from('<Q',b,o)[0],'08x')
+                          e=o+8
+                          while b[e]!=0: e+=1
+                          name=b[o+8:e].decode()
+                          if not name: continue
+                          tot+=1
+                          if syms.get(name)==crc: ok+=1
+                          else: miss.append((fn,name,crc,syms.get(name)))
+          print(f"CRC match: {ok}/{tot} ({100*ok/max(tot,1):.1f}%)")
+          for m in miss[:20]: print("  MISMATCH",m)
+          PY
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
